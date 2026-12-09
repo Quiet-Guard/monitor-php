@@ -2,6 +2,12 @@
 
 All notable changes to `quiet-guard/monitor-php`.
 
+## v0.10.1 (unreleased)
+
+### Fixed
+
+- A report whose message held a byte that is not UTF-8 (a binary SQL binding, a Latin-1 string) was dropped whole, without a word: the JSON encoder failed and `CurlHttpClient` returned 0. The same went for a batch of log lines with one such message. The whole payload now goes through `Cut::plain()` before masking, the rule `Reporter` already applied to contexts, moved to `Cut` and made public: such a byte is sent as U+FFFD.
+
 ## v0.10.0
 
 ### Added

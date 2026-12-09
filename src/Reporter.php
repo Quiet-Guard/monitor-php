@@ -44,7 +44,7 @@ class Reporter
     public function reportException(Throwable $e, array $context = []): bool
     {
         $payload = $this->builder->build($e, $context);
-        $payload['context'] = $this->scrubber->scrub(self::plain($payload['context']));
+        $payload['context'] = $this->scrubber->scrub(Cut::plain($payload['context']));
         $payload['exception']['trace'] = $this->scrubber->scrubSnippets($payload['exception']['trace'] ?? []);
 
         // Bornée APRÈS le masquage : masquer REMPLACE une valeur par une
@@ -53,7 +53,7 @@ class Reporter
         // exactement ce que la troncature existe pour empêcher. Et bornée
         // AVANT, mollement (Cut::before) : une coupe dure avant le masquage
         // laissait partir la moitié d'un jeton à cheval sur la limite.
-        return $this->post('/api/v1/ingest', Cut::payload($this->redactor->redactAll(Cut::before($payload))), 'exception');
+        return $this->post('/api/v1/ingest', Cut::payload($this->redactor->redactAll(Cut::before(Cut::plain($payload)))), 'exception');
     }
 
     /**
@@ -67,67 +67,13 @@ class Reporter
 
         foreach ($logs as $index => $log) {
             if (is_array($log['context'] ?? null)) {
-                $logs[$index]['context'] = self::plain($log['context']);
+                $logs[$index]['context'] = Cut::plain($log['context']);
             }
         }
 
         return $this->post('/api/v1/logs', Cut::payload($this->redactor->redactAll(Cut::before(
-            ['logs' => $this->scrubber->scrub($logs)],
+            Cut::plain(['logs' => $this->scrubber->scrub($logs)]),
         ))), 'logs');
-    }
-
-    /**
-     * The data json_encode would have sent, computed BEFORE masking: the
-     * scrubber and the redactor walk arrays and strings only, so an object (a
-     * DTO, a Collection) used to be expanded by the transport's json_encode,
-     * after them, with its 'password' in clear.
-     *
-     * When the whole cannot be encoded (a jsonSerialize() that throws, a
-     * depth past 512), each key is tried alone, so one bad value costs that
-     * value and not the release, the environment or the request beside it.
-     *
-     * @param  array<array-key, mixed>  $data
-     * @return array<array-key, mixed>
-     */
-    private static function plain(array $data, int $depth = 0): array
-    {
-        $whole = self::encodable($data);
-
-        if ($whole !== null) {
-            return $whole;
-        }
-
-        $plain = [];
-
-        foreach ($data as $key => $value) {
-            $alone = self::encodable([$value]);
-
-            $plain[$key] = match (true) {
-                $alone !== null => $alone[0] ?? null,
-                is_array($value) => $depth < 16 ? self::plain($value, $depth + 1) : '[depth]',
-                is_object($value) => $value::class,
-                default => null,
-            };
-        }
-
-        return $plain;
-    }
-
-    /**
-     * @param  array<array-key, mixed>  $data
-     * @return array<array-key, mixed>|null
-     */
-    private static function encodable(array $data): ?array
-    {
-        try {
-            $json = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
-        } catch (Throwable) {
-            return null;
-        }
-
-        $decoded = $json === false ? null : json_decode($json, true);
-
-        return is_array($decoded) ? $decoded : null;
     }
 
     /**

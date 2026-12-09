@@ -2,6 +2,8 @@
 
 namespace QuietGuard\Monitor\Support;
 
+use Throwable;
+
 /**
  * One definition of "trim this to the length the server accepts".
  *
@@ -100,6 +102,68 @@ final class Cut
         }
 
         return mb_substr($value, 0, $at).self::MARKER;
+    }
+
+    /**
+     * The data json_encode would have sent, computed BEFORE masking and before
+     * anything is queued: an invalid UTF-8 byte becomes U+FFFD, a resource
+     * null, and an object what json_encode writes of it (an UploadedFile in a
+     * request body, nothing).
+     *
+     * Two losses it stops, both silent. The scrubber and the redactor walk
+     * arrays and strings only, so an object (a DTO, a Collection) used to be
+     * expanded by the transport's json_encode, after them, with its
+     * 'password' in clear. And a byte that is not UTF-8 (a binary SQL binding,
+     * a Latin-1 string) made the encoder fail: the whole report, the queued
+     * job, or a whole batch of log lines, was dropped without a word.
+     *
+     * When the whole cannot be encoded (a jsonSerialize() that throws, a
+     * depth past 512), each key is tried alone, so one bad value costs that
+     * value and not the release, the environment or the request beside it.
+     * It encodes the whole payload once: cheaper than the report it saves.
+     *
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>
+     */
+    public static function plain(array $data, int $depth = 0): array
+    {
+        $whole = self::encodable($data);
+
+        if ($whole !== null) {
+            return $whole;
+        }
+
+        $plain = [];
+
+        foreach ($data as $key => $value) {
+            $alone = self::encodable([$value]);
+
+            $plain[$key] = match (true) {
+                $alone !== null => $alone[0] ?? null,
+                is_array($value) => $depth < 16 ? self::plain($value, $depth + 1) : '[depth]',
+                is_object($value) => $value::class,
+                default => null,
+            };
+        }
+
+        return $plain;
+    }
+
+    /**
+     * @param  array<array-key, mixed>  $data
+     * @return array<array-key, mixed>|null
+     */
+    private static function encodable(array $data): ?array
+    {
+        try {
+            $json = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE | JSON_PARTIAL_OUTPUT_ON_ERROR);
+        } catch (Throwable) {
+            return null;
+        }
+
+        $decoded = $json === false ? null : json_decode($json, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     /**
