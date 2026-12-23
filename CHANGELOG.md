@@ -2,6 +2,10 @@
 
 All notable changes to `quiet-guard/monitor-php`.
 
+## v0.10.2
+
+No change of its own: released with the family.
+
 ## v0.10.1
 
 ### Fixed
